@@ -1,0 +1,392 @@
+"use client";
+import { useContext, useEffect, useState } from "react";
+import { CartContext } from "@/context/Provider/CartContext";
+import { useRouter } from "next/navigation";
+import CommonUtil from "@/common/commonUtils";
+import {
+  CheckIcon,
+  ClockIcon,
+  QuestionMarkCircleIcon,
+  XMarkIcon as XMarkIconMini,
+} from "@heroicons/react/20/solid";
+import LoadingComponent from "@/app/loading";
+
+const relatedProducts = [
+  {
+    id: 1,
+    name: "Nike Pegasus 40 SE",
+    href: "#",
+    imageSrc:
+      "https://static.nike.com/a/images/t_PDP_1728_v1/f_auto,q_auto:eco/41a4652a-8447-4d1d-8a58-8797769eb423/pegasus-40-se-road-running-shoes-1jMJKm.png",
+    imageAlt: "Front of Billfold Wallet in natural leather.",
+    price: "$118",
+    color: "Natural",
+  },
+];
+
+export default function CartPage() {
+  const [cartProducts, setCartProducts] = useState([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [errorMessage, setErrorMessage] = useState("");
+
+  const { removeProduct, updateProduct } = useContext(CartContext);
+  const router = useRouter();
+
+  useEffect(() => {
+    const loadCartProducts = async () => {
+      const lp = CommonUtil.getStorageValue("cart", []);
+      const cachedProducts = CommonUtil.getStorageValue("cachedProducts", {});
+
+      if (lp.length > 0) {
+        const updateProducts = await Promise.all(
+          lp.map(async (productData) => {
+            if (cachedProducts[productData.id]) {
+              return {
+                ...cachedProducts[productData.id],
+                quantity: productData.quantity,
+                size: productData.size,
+                colorId: productData.colorId,
+              };
+            }
+            try {
+              const response = await fetch(`/api/product/${productData.id}`);
+              const productDetails = await response.json();
+              cachedProducts[productData.id] = productDetails;
+              CommonUtil.setStorageValue("cachedProducts", cachedProducts);
+              return {
+                ...productDetails,
+                quantity: productData.quantity,
+                size: productData.size,
+                colorId: productData.colorId,
+              };
+            } catch (error) {
+              console.error("Error fetching product data:", error);
+              return null;
+            }
+          }),
+        );
+        setCartProducts(updateProducts.filter((product) => product !== null));
+      }
+      setIsLoading(false);
+    };
+
+    loadCartProducts();
+  }, []);
+
+  const handleUpdateCart = async (id, size, newQuantity, colorId) => {
+    const quantity = Math.max(1, parseInt(newQuantity, 10) || 1);
+
+    try {
+      // Fetch the latest product data from the API
+      const response = await fetch(`/api/product/${id}`);
+      if (!response.ok) {
+        throw new Error("Failed to fetch product data");
+      }
+      const productData = await response.json();
+
+      // Find the stock for the specific colorId in specs
+      const spec = productData?.specs?.find((spec) => spec.colorId === colorId);
+      const stock = spec?.quantity || 0;
+
+      // Check if colorId is valid
+      if (!spec) {
+        setErrorMessage(
+          `Invalid color selected for ${productData.name}. Please try again.`,
+        );
+        return;
+      }
+
+      // Check if quantity exceeds stock
+      if (quantity > stock) {
+        setErrorMessage(
+          `Cannot add ${quantity} items. Only ${stock} available for ${productData.name} (${colorId}).`,
+        );
+        return;
+      }
+
+      // Clear error message if quantity is valid
+      setErrorMessage("");
+      updateProduct(id, size, quantity, colorId);
+
+      // Update cartProducts state
+      const updatedCart = cartProducts.map((product) =>
+        product._id === id &&
+          product.size === size &&
+          product.colorId === colorId
+          ? { ...product, quantity }
+          : product,
+      );
+      setCartProducts(updatedCart);
+    } catch (error) {
+      console.error("Error fetching product data for stock check:", error);
+      setErrorMessage("Unable to verify stock. Please try again.");
+    }
+  };
+
+  const handleRemoveProduct = (id, size, colorId) => {
+    removeProduct(id, size, colorId);
+    setCartProducts(
+      cartProducts.filter(
+        (p) => !(p._id === id && p.size === size && p.colorId === colorId),
+      ),
+    );
+    setErrorMessage("");
+  };
+
+  let totalPrice = 0;
+  if (cartProducts.length > 0) {
+    totalPrice = cartProducts.reduce((total, product) => {
+      const price = parseFloat(product.price) || 0;
+      return total + price * (product.quantity || 0);
+    }, 0);
+  }
+
+  return (
+    <div className="bg-white">
+      <main className="mx-auto max-w-2xl px-4 pb-24 pt-16 sm:px-6 lg:max-w-7xl lg:px-8">
+        <h1 className="text-3xl font-bold tracking-tight text-gray-900 sm:text-4xl">
+          Shopping Cart
+        </h1>
+        <button
+          className="mt-6 text-base font-semibold text-indigo-600 hover:text-indigo-500"
+          onClick={() => router.push("/marketplace")}
+        >
+          ← Back to Marketplace
+        </button>
+
+        {isLoading ? (
+          <LoadingComponent />
+        ) : (
+          <>
+            {!cartProducts.length && (
+              <div className="mt-6">
+                <h3 className="mt-2 text-lg font-semibold text-gray-900">
+                  Your cart is Empty.
+                </h3>
+                <p className="mt-1 text-base text-gray-500">Go shopping now!</p>
+                <img
+                  className="h-auto w-[250px]"
+                  src="https://cdn-icons-png.flaticon.com/512/11329/11329060.png"
+                  alt="Empty cart"
+                />
+                <button onClick={() => router.push("/marketplace")}>
+                  <span className="flex-end ml-40 inline-flex rounded-full bg-indigo-50 px-2 py-1 text-lg font-medium text-indigo-700 ring-1 ring-inset ring-indigo-700/10 hover:bg-blue-400 hover:text-white">
+                    Shop now!
+                  </span>
+                </button>
+              </div>
+            )}
+            <div className="mt-12 lg:grid lg:grid-cols-12 lg:items-start lg:gap-x-12 xl:gap-x-16">
+              <section className="lg:col-span-7">
+                <h2 id="cart-heading" className="sr-only">
+                  Items in your shopping cart
+                </h2>
+                {errorMessage && (
+                  <div className="mb-4 rounded-md bg-red-50 p-4">
+                    <p className="text-sm text-red-700">{errorMessage}</p>
+                  </div>
+                )}
+                {cartProducts.length > 0 && (
+                  <ul
+                    role="list"
+                    className="divide-y divide-gray-200 border-b border-t border-gray-200"
+                  >
+                    {cartProducts.map((product, productIdx) => (
+                      <li
+                        key={`${product._id}-${product.size}-${product.colorId}`}
+                        className="flex py-6 sm:py-10"
+                      >
+                        <div className="flex-shrink-0">
+                          <img
+                            src={product?.specs[0]?.imgList[0]}
+                            alt={product.imageAlt || product.name}
+                            className="h-24 w-24 rounded-md object-cover object-center sm:h-48 sm:w-48"
+                          />
+                        </div>
+                        <div className="ml-4 flex flex-1 flex-col justify-between sm:ml-6">
+                          <div className="relative pr-9 sm:grid sm:grid-cols-2 sm:gap-x-6 sm:pr-0">
+                            <div>
+                              <div className="flex justify-between">
+                                <h3 className="text-sm">
+                                  <a
+                                    href={`/marketplace/product-overviews/${product._id}`}
+                                    className="cursor-pointer text-lg font-medium text-gray-700 hover:text-gray-800"
+                                  >
+                                    {product.name}
+                                  </a>
+                                </h3>
+                              </div>
+                              <div className="text-medium mt-1 flex">
+                                <p className="text-gray-500">
+                                  {product.colorId || "N/A"}
+                                </p>
+                                {product.size ? (
+                                  <p className="ml-4 border-l border-gray-200 pl-4 text-gray-500">
+                                    {product.size}
+                                  </p>
+                                ) : null}
+                              </div>
+                              <p className="mt-1 text-base font-medium text-gray-900">
+                                {CommonUtil.parsePrice(product.price)}
+                              </p>
+                            </div>
+                            <div className="mt-4 sm:mt-0 sm:pr-9">
+                              <label
+                                htmlFor={`quantity-${productIdx}`}
+                                className="sr-only"
+                              >
+                                Quantity, {product.name}
+                              </label>
+                              <input
+                                id={`quantity-${productIdx}`}
+                                name={`quantity-${productIdx}`}
+                                type="number"
+                                min="1"
+                                value={product.quantity}
+                                onChange={(e) =>
+                                  handleUpdateCart(
+                                    product._id,
+                                    product.size,
+                                    e.target.value,
+                                    product.colorId,
+                                  )
+                                }
+                                className="w-20 rounded-md border border-gray-300 py-1.5 text-left text-base font-medium leading-5 text-gray-700 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 sm:text-sm"
+                              />
+                              <div className="absolute right-0 top-0">
+                                <button
+                                  type="button"
+                                  className="-m-2 inline-flex p-2 text-gray-400 hover:text-gray-500"
+                                  onClick={() =>
+                                    handleRemoveProduct(
+                                      product._id,
+                                      product.size,
+                                      product.colorId,
+                                    )
+                                  }
+                                >
+                                  <span className="sr-only">Remove</span>
+                                  <XMarkIconMini
+                                    className="h-5 w-5"
+                                    aria-hidden="true"
+                                  />
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                          <p className="mt-4 flex space-x-2 text-sm text-gray-700">
+                            {(() => {
+                              const spec = product.specs?.find(
+                                (s) => s.colorId === product.colorId,
+                              );
+                              if (spec?.quantity > 0) {
+                                return (
+                                  <>
+                                    <CheckIcon className="h-5 w-5 flex-shrink-0 text-green-500" />
+                                    <span>{`In stock (${spec.quantity} available)`}</span>
+                                  </>
+                                );
+                              }
+                              return (
+                                <>
+                                  <XMarkIconMini className="h-5 w-5 flex-shrink-0 text-red-500" />
+                                  <span>Out of stock</span>
+                                </>
+                              );
+                            })()}
+                          </p>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+
+              {!!cartProducts.length && (
+                <section
+                  aria-labelledby="summary-heading"
+                  className="mt-16 rounded-lg bg-gray-50 px-4 py-6 sm:p-6 lg:col-span-5 lg:mt-0 lg:p-8"
+                >
+                  <h2
+                    id="summary-heading"
+                    className="text-lg font-medium text-gray-900"
+                  >
+                    Order summary
+                  </h2>
+                  <dl className="mt-6 space-y-4">
+                    <div className="flex items-center justify-between">
+                      <dt className="text-sm text-gray-600">Subtotal</dt>
+                      <dd className="text-sm font-medium text-gray-900">
+                        {CommonUtil.parsePrice(totalPrice)}
+                      </dd>
+                    </div>
+                    <div className="flex items-center justify-between border-t border-gray-200 pt-4">
+                      <dt className="text-base font-medium text-gray-900">
+                        Order total
+                      </dt>
+                      <dd className="text-base font-medium text-gray-900">
+                        {CommonUtil.parsePrice(
+                          (totalPrice + totalPrice * 0.1 + 125).toFixed(0),
+                        )}
+                      </dd>
+                    </div>
+                  </dl>
+                  <div className="mt-6">
+                    <button
+                      className="w-full rounded-full border border-transparent bg-black px-4 py-3 text-base font-medium text-white shadow-sm hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 focus:ring-offset-gray-50"
+                      onClick={() => {
+                        CommonUtil.setStorageValue("totalPrice", totalPrice);
+                        CommonUtil.setStorageValue("cartProduct", cartProducts);
+                        router.push("/order/checkout");
+                      }}
+                    >
+                      Checkout
+                    </button>
+                  </div>
+                </section>
+              )}
+            </div>
+          </>
+        )}
+
+        <section aria-labelledby="related-heading" className="mt-24">
+          <h2
+            id="related-heading"
+            className="text-2xl font-medium text-gray-900"
+          >
+            You may also like
+          </h2>
+          <div className="mt-6 grid grid-cols-1 gap-x-6 gap-y-10 sm:grid-cols-2 lg:grid-cols-4 xl:gap-x-8">
+            {relatedProducts.map((relatedProduct) => (
+              <div key={relatedProduct.id} className="group relative">
+                <div className="aspect-h-1 aspect-w-1 lg:aspect-none w-full overflow-hidden rounded-md group-hover:opacity-75 lg:h-80">
+                  <img
+                    src={relatedProduct.imageSrc}
+                    alt={relatedProduct.imageAlt}
+                    className="h-full w-full object-cover object-center lg:h-full lg:w-full"
+                  />
+                </div>
+                <div className="mt-4 flex justify-between">
+                  <div>
+                    <h3 className="text-sm text-gray-700">
+                      <a href={relatedProduct.href}>
+                        <span aria-hidden="true" className="absolute inset-0" />
+                        {relatedProduct.name}
+                      </a>
+                    </h3>
+                    <p className="mt-1 text-sm text-gray-500">
+                      {relatedProduct.color}
+                    </p>
+                  </div>
+                  <p className="text-base font-medium text-gray-900">
+                    {relatedProduct.price}
+                  </p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      </main>
+    </div>
+  );
+}
